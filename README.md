@@ -9,22 +9,26 @@ OpenMausBot ("The Council")
    │  POST /v1/chat/completions
    ▼
 Yama Local Bridge (127.0.0.1:8787)
-   ├─ Not addressed to Yama ──▶ Standby response (no Colab call, no file write)
+   ├─ Not addressed to Yama ──▶ Silent (no Colab call, no file write)
    └─ Addressed to Yama (@yama / Yama, / /note)
          │
+         ├─ Colab offline ──▶ Auto-opens Colab notebook & waits for /colab/register
          ▼
       Google Colab (Ollama llama3.2:1b + cloudflared)
          │
          ▼
       Obsidian Vault/Council Notes/YYYY-MM-DD - <Topic>.md
+         │
+         ▼
+      Short confirmation: "Done! Lecture notes saved to Obsidian: <filename>."
 ```
 
 ## Quick Start
 
-### 1. Start Llama 3.2 1B on Google Colab
-1. Open [`colab/yama_colab_server.ipynb`](colab/yama_colab_server.ipynb) in Google Colab.
-2. Run both cells.
-3. Copy the printed `https://*.trycloudflare.com` URL.
+### 1. Configure On-Demand Google Colab
+1. Open [`colab/yama_colab_server.ipynb`](colab/yama_colab_server.ipynb) in Google Colab and save a copy to your Drive.
+2. Copy your Colab notebook URL into `.env` as `COLAB_NOTEBOOK_URL`.
+3. When you summon `@yama` while Colab is offline, Yama automatically opens the notebook in your browser; run both cells and it will auto-register its `trycloudflare.com` URL with `http://127.0.0.1:8787/colab/register`.
 
 ### 2. Configure & Run the Local Bridge
 ```bash

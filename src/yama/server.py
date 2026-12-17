@@ -4,10 +4,12 @@ import re
 import time
 from typing import Any, Protocol
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from yama.colab_client import ColabClientError, ColabOllamaClient
+from yama.colab_lifecycle import ColabLifecycleError, ColabLifecycleManager
 from yama.config import YamaSettings
 from yama.obsidian_writer import save_note
 from yama.prompting import build_lecture_note_messages
@@ -15,7 +17,13 @@ from yama.trigger import extract_topic_hint, is_yama_summoned
 
 
 class ChatClient(Protocol):
-    async def complete(self, messages: list[dict[str, str]]) -> str: ...
+    async def complete(
+        self, messages: list[dict[str, str]], base_url: str | None = None
+    ) -> str: ...
+
+
+class ColabRegisterRequest(BaseModel):
+    url: str
 
 
 class ChatMessage(BaseModel):
@@ -64,6 +72,7 @@ def _openai_response(model: str, content: str) -> dict[str, Any]:
 def create_app(
     settings: YamaSettings | None = None,
     colab_client: ChatClient | None = None,
+    lifecycle: ColabLifecycleManager | None = None,
 ) -> FastAPI:
     """Create the FastAPI application for Yama."""
     cfg = settings or YamaSettings()
@@ -71,12 +80,31 @@ def create_app(
         base_url=cfg.colab_ollama_url,
         model=cfg.ollama_model,
     )
+    colab_lifecycle = lifecycle or ColabLifecycleManager(
+        initial_url=cfg.colab_ollama_url,
+        notebook_url=cfg.colab_notebook_url,
+        boot_timeout=cfg.colab_boot_timeout,
+    )
 
     app = FastAPI(title="Yama Bridge", version="0.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "model": cfg.ollama_model}
+
+    @app.post("/colab/register")
+    async def register_colab(req: ColabRegisterRequest) -> dict[str, str]:
+        try:
+            registered_url = colab_lifecycle.register(req.url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "registered", "url": registered_url}
 
     @app.get("/v1/models")
     async def list_models() -> dict[str, Any]:
@@ -94,17 +122,15 @@ def create_app(
         )
 
         if not is_yama_summoned(latest_user):
-            return _openai_response(
-                cfg.ollama_model,
-                "[Yama standing by — mention @yama or /note when you want lecture notes saved.]",
-            )
+            return _openai_response(cfg.ollama_model, "")
 
         topic_hint = extract_topic_hint(latest_user)
         prompt_messages = build_lecture_note_messages(normalized, topic_hint=topic_hint)
 
         try:
-            notes_md = await client.complete(prompt_messages)
-        except ColabClientError as exc:
+            active_url = await colab_lifecycle.ensure_ready()
+            notes_md = await client.complete(prompt_messages, base_url=active_url)
+        except (ColabLifecycleError, ColabClientError) as exc:
             return _openai_response(cfg.ollama_model, f"[Yama error] {exc}")
 
         title = _extract_title(notes_md, fallback=topic_hint)
@@ -116,7 +142,7 @@ def create_app(
         )
         return _openai_response(
             cfg.ollama_model,
-            f"Saved lecture notes to `{saved_path}`.\n\n{notes_md}",
+            f"Done! Lecture notes saved to Obsidian: {saved_path.name}.",
         )
 
     return app
