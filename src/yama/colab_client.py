@@ -15,9 +15,12 @@ class ColabOllamaClient:
         self.model = model
         self.timeout = timeout
 
-    async def complete(self, messages: list[dict[str, str]]) -> str:
+    async def complete(
+        self, messages: list[dict[str, str]], base_url: str | None = None
+    ) -> str:
         """Send chat messages to Colab Ollama and return assistant text."""
-        url = f"{self.base_url}/v1/chat/completions"
+        target_base = (base_url or self.base_url).rstrip("/")
+        url = f"{target_base}/v1/chat/completions"
         payload = {
             "model": self.model,
             "messages": messages,
@@ -29,7 +32,7 @@ class ColabOllamaClient:
                 response.raise_for_status()
         except httpx.HTTPError as exc:
             raise ColabClientError(
-                f"Colab Ollama endpoint is unreachable ({self.base_url}): {exc}"
+                f"Colab Ollama endpoint is unreachable ({target_base}): {exc}"
             ) from exc
 
         data = response.json()
